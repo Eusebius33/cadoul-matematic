@@ -1,0 +1,5 @@
+Flask==3.0.3
+gunicorn==22.0.0
+python-dotenv==1.0.1
+supabase==2.31.0
+stripe==10.12.0

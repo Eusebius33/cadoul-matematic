@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex,follow">
+<title>{{ page.title }} — {{ site_name }}</title>
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/favicon.svg') }}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+</head>
+<body>
+
+<div class="bg-scene" aria-hidden="true">
+    <div class="bg-grid"></div>
+    <div class="orb orb--a"></div>
+    <div class="orb orb--b"></div>
+</div>
+
+<div class="page">
+    <div class="legal-topbar">
+        <a href="{{ url_for('index') }}" class="legal-back">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+            Înapoi la pagina principală
+        </a>
+    </div>
+
+    <main class="legal">
+        <h1 class="legal-title">{{ page.title }}</h1>
+        <p class="legal-updated">Ultima actualizare: {{ page.updated }}</p>
+        <p class="legal-intro">{{ page.intro }}</p>
+
+        {% for section in page.sections %}
+        <section class="legal-section">
+            <h2>{{ section.heading }}</h2>
+            {% for para in section.body %}
+            <p>{{ para }}</p>
+            {% endfor %}
+        </section>
+        {% endfor %}
+    </main>
+
+    <footer class="site-footer">
+        <div class="footer-links">
+            <a href="{{ url_for('terms') }}">Termeni și condiții</a>
+            <span aria-hidden="true">·</span>
+            <a href="{{ url_for('privacy') }}">Politica de confidențialitate</a>
+        </div>
+        <p>© 2026 Profa Eficientă. Toate drepturile rezervate.</p>
+    </footer>
+</div>
+
+</body>
+</html>
