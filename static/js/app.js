@@ -169,7 +169,7 @@
             };
         }
         return {
-            title: "Ești pe listă.",
+            title: "Prezentarea este pe drum.",
             desc: "Îți trimitem un semn de îndată ce lansăm.",
         };
     }

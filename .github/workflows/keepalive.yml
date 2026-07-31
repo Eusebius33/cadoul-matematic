@@ -12,9 +12,13 @@ name: Keep Render service awake
 # 60 days with no repository activity (any commit/push resets the clock).
 # If pings stop arriving, re-push anything or click "Run workflow" below.
 
+# Deliberately offset from the hour/10-minute marks (not */10, which fires
+# exactly on :00/:10/:20...): GitHub's own docs say scheduled runs are most
+# likely to be delayed right at those common trigger times under load. A
+# few minutes off reduces how long the first-of-the-hour ping gets queued.
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "4,14,24,34,44,54 * * * *"
   workflow_dispatch: {}
 
 jobs:
@@ -27,4 +31,8 @@ jobs:
             echo "RENDER_URL secret is not set — see the comment at the top of this file." >&2
             exit 1
           fi
-          curl -fsS --max-time 20 "${{ secrets.RENDER_URL }}/health" && echo "OK"
+          # Strip any trailing slash(es) from the secret so this is correct
+          # whether RENDER_URL was saved with or without one.
+          url="${{ secrets.RENDER_URL }}"
+          url="${url%/}"
+          curl -fsS --max-time 20 "$url/health" && echo "OK"
