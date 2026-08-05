@@ -119,18 +119,28 @@ is touched.
 VIP access costs a one-time **50 RON**, collected via **Stripe Checkout**:
 the browser is redirected to a Stripe-hosted payment page (card entry, 3D
 Secure, and PCI compliance are entirely Stripe's problem, never touching this
-server), then back to `/vip-success` for a thank-you page. Stripe also
-auto-generates and emails the payer an **invoice** (`invoice_creation` is
-enabled on the Checkout Session) — that's a genuine Stripe-issued invoice/
-receipt, not a fabricated one. If your business needs full Romanian
-e-Factura/ANAF compliance beyond what Stripe issues, that's a separate
-accounting integration outside what this build (or Stripe alone) provides.
+server, checkout page in Romanian via `locale="ro"`), then back to
+`/vip-success` for a thank-you page. Stripe also auto-generates an
+**invoice** (`invoice_creation` is enabled on the Checkout Session, in
+Romanian) — a genuine Stripe-issued invoice, not a fabricated one. If your
+business needs full Romanian e-Factura/ANAF compliance beyond what Stripe
+issues, that's a separate accounting integration outside what this build (or
+Stripe alone) provides.
 
-The actual signup is only recorded in Supabase — and the notification email
-only sent — once Stripe **confirms** payment via webhook. The `/vip-success`
-redirect is just the user-facing thank-you page; it doesn't depend on the
-visitor's browser successfully making it back to your site, so a closed tab
-mid-redirect can't lose a paid signup.
+The actual signup is only recorded in Supabase — and both notification
+emails only sent — once Stripe **confirms** payment via webhook. The
+`/vip-success` redirect is just the user-facing thank-you page; it doesn't
+depend on the visitor's browser successfully making it back to your site,
+so a closed tab mid-redirect can't lose a paid signup.
+
+**Invoice delivery — two independent paths, so it doesn't depend on a Stripe
+Dashboard setting this app can't verify from here:**
+- `send_email()` in `app.py` emails the payer directly (via the same SMTP
+  setup as the owner notifications) with a "Descarcă factura" button.
+- `/vip-invoice/<session_id>` lets them download it straight from your site
+  (also linked from `/vip-success`) — it redirects to Stripe's PDF, looked
+  up live each time rather than stored, so there's no schema/DB entry for it
+  and nothing to go stale.
 
 **Setup:**
 

@@ -9,7 +9,7 @@ from email.mime.text import MIMEText
 from pathlib import Path
 
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, redirect, render_template, request
 
 load_dotenv()
 
@@ -195,32 +195,38 @@ def insert_whatsapp_signup(record):
 
 
 # ==========================================================================
-# Email notifications — sent to SMTP_TO (the site owner), one per signup,
-# via SMTP (Gmail by default: smtp.gmail.com:465 with an App Password).
-# Dry-run (log only) when SMTP_USER/SMTP_PASSWORD/SMTP_TO aren't set, same
-# defensive pattern as Supabase/Stripe.
+# Email — via SMTP (Gmail by default: smtp.gmail.com:465 with an App
+# Password). Dry-run (log only) when SMTP_USER/SMTP_PASSWORD/SMTP_TO aren't
+# set, same defensive pattern as Supabase/Stripe. send_email() is the
+# general primitive (send to anyone — used for the customer-facing invoice
+# email); send_notification_email() is the thin "to the site owner" wrapper
+# used everywhere else.
 # ==========================================================================
-def send_notification_email(subject, html_body):
+def send_email(to_addr, subject, html_body):
     if not SMTP_CONFIGURED:
-        app.logger.info("[DEV MODE - no SMTP configured] would send email: %s", subject)
+        app.logger.info("[DEV MODE - no SMTP configured] would send email to %s: %s", to_addr, subject)
         return
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"] = SMTP_USER
-    msg["To"] = SMTP_TO
+    msg["To"] = to_addr
     msg.attach(MIMEText("Deschide acest email într-un client care afișează HTML.", "plain", "utf-8"))
     msg.attach(MIMEText(html_body, "html", "utf-8"))
 
     try:
         with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=10) as server:
             server.login(SMTP_USER, SMTP_PASSWORD)
-            server.sendmail(SMTP_USER, [SMTP_TO], msg.as_string())
+            server.sendmail(SMTP_USER, [to_addr], msg.as_string())
     except Exception as exc:
-        app.logger.error("Failed to send notification email (%s): %s", subject, exc)
+        app.logger.error("Failed to send email to %s (%s): %s", to_addr, subject, exc)
 
 
-def _email_shell(title, rows, header_bg="linear-gradient(90deg,#06b6d4,#3b82f6)"):
+def send_notification_email(subject, html_body):
+    send_email(SMTP_TO, subject, html_body)
+
+
+def _email_shell(title, rows, header_bg="linear-gradient(90deg,#06b6d4,#3b82f6)", cta=None):
     rows_html = "".join(
         '<tr><td style="padding:8px 14px;color:#64748b;font-size:13px;font-weight:600;'
         'white-space:nowrap;vertical-align:top;">{}</td>'
@@ -229,6 +235,15 @@ def _email_shell(title, rows, header_bg="linear-gradient(90deg,#06b6d4,#3b82f6)"
         )
         for label, value in rows
     )
+    cta_html = ""
+    if cta:
+        cta_label, cta_url = cta
+        cta_html = (
+            '<div style="padding:4px 24px 24px;">'
+            '<a href="{url}" style="display:inline-block;background:#06b6d4;color:#020617;'
+            'font-weight:700;font-size:14px;text-decoration:none;padding:12px 22px;border-radius:10px;">'
+            '{label}</a></div>'
+        ).format(url=html.escape(cta_url), label=html.escape(cta_label))
     return (
         '<div style="background:#0f172a;padding:32px 16px;font-family:-apple-system,Segoe UI,Inter,sans-serif;">'
         '<div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:20px;overflow:hidden;'
@@ -237,10 +252,11 @@ def _email_shell(title, rows, header_bg="linear-gradient(90deg,#06b6d4,#3b82f6)"
         '<div style="color:#020617;font-weight:800;font-size:18px;">{title}</div>'
         '</div>'
         '<table style="width:100%;border-collapse:collapse;">{rows}</table>'
+        '{cta}'
         '<div style="padding:14px 24px;color:#94a3b8;font-size:12px;border-top:1px solid #e2e8f0;">'
         'Profa Eficientă — notificare automată de pe pagina de listă de așteptare.'
         '</div></div></div>'
-    ).format(header_bg=header_bg, title=html.escape(title), rows=rows_html)
+    ).format(header_bg=header_bg, title=html.escape(title), rows=rows_html, cta=cta_html)
 
 
 def build_signup_email_html(kind, record):
@@ -278,6 +294,45 @@ def build_signup_email_html(kind, record):
         subject = "Notificare — Profa Eficientă"
         body = _email_shell("Notificare", [(k, v) for k, v in record.items()])
     return subject, body
+
+
+def build_customer_invoice_email_html(record, invoice_link):
+    """The email sent to the *payer* (not the site owner) after a confirmed
+    VIP payment: confirms the charge and links to the downloadable invoice
+    hosted on our own domain (/vip-invoice/<session_id>, which redirects to
+    Stripe's PDF live rather than storing a URL that could go stale)."""
+    subject = "Factura ta VIP — Profa Eficientă"
+    amount = record.get("amount_paid_ron") or VIP_PRICE_RON
+    body = _email_shell(
+        "Plata ta VIP a fost confirmată",
+        [
+            ("Sumă plătită", "{:.2f} RON".format(amount)),
+            ("Acces", "Anticipat, 1 lună gratuită, suport telefonic 24/7"),
+        ],
+        header_bg="linear-gradient(90deg,#22d3ee,#3b82f6)",
+        cta=("Descarcă factura (PDF)", invoice_link),
+    )
+    return subject, body
+
+
+def get_stripe_invoice_pdf_url(session_id):
+    """Looks up the invoice PDF URL for a completed Checkout Session, live
+    from Stripe each time rather than caching it — invoice_pdf links are
+    long-lived, but this avoids ever needing a schema change or worrying
+    about a stored URL going stale."""
+    if not STRIPE_CONFIGURED:
+        return None
+    import stripe
+
+    stripe.api_key = STRIPE_SECRET_KEY
+    try:
+        session_obj = stripe.checkout.Session.retrieve(session_id, expand=["invoice"])
+        invoice = session_obj.get("invoice")
+        if isinstance(invoice, dict):
+            return invoice.get("invoice_pdf")
+    except Exception as exc:
+        app.logger.warning("Could not retrieve invoice for session %s: %s", session_id, exc)
+    return None
 
 
 @app.after_request
@@ -318,16 +373,42 @@ def vip_success():
     """
     session_id = request.args.get("session_id")
     verified = False
+    invoice_url = None
     if STRIPE_CONFIGURED and session_id:
         import stripe
 
         stripe.api_key = STRIPE_SECRET_KEY
         try:
-            session_obj = stripe.checkout.Session.retrieve(session_id)
+            session_obj = stripe.checkout.Session.retrieve(session_id, expand=["invoice"])
             verified = session_obj.get("payment_status") == "paid"
+            invoice = session_obj.get("invoice")
+            if verified and isinstance(invoice, dict) and invoice.get("invoice_pdf"):
+                invoice_url = f"/vip-invoice/{session_id}"
         except Exception as exc:
             app.logger.warning("Could not verify VIP checkout session %s: %s", session_id, exc)
-    return render_template("vip_success.html", site_name=SITE_NAME, verified=verified)
+    return render_template("vip_success.html", site_name=SITE_NAME, verified=verified, invoice_url=invoice_url)
+
+
+@app.route("/vip-invoice/<session_id>")
+def vip_invoice(session_id):
+    """Lets a VIP payer download their invoice straight from our site
+    instead of only through the email — redirects to Stripe's PDF, looked
+    up live so there's nothing to keep in sync if Stripe ever rotates it."""
+    pdf_url = get_stripe_invoice_pdf_url(session_id)
+    if not pdf_url:
+        return apology_invoice_not_found()
+    return redirect(pdf_url)
+
+
+def apology_invoice_not_found():
+    return (
+        "<div style=\"font-family:sans-serif;max-width:32rem;margin:4rem auto;text-align:center;color:#334155;\">"
+        "<h1>Factura nu a fost găsită</h1>"
+        "<p>Fie plata nu s-a finalizat încă, fie linkul este greșit. "
+        "Verifică emailul de confirmare sau scrie-ne la adresa din pagina de confidențialitate.</p>"
+        "</div>",
+        404,
+    )
 
 
 @app.route("/health")
@@ -438,6 +519,7 @@ def api_vip_checkout():
             mode="payment",
             payment_method_types=["card"],
             customer_email=email,
+            locale="ro",  # Checkout page language + the auto-generated invoice's language
             line_items=[{
                 "price_data": {
                     "currency": "ron",
@@ -502,6 +584,14 @@ def stripe_webhook():
             if status == "inserted":
                 subject, body = build_signup_email_html("vip_paid", record)
                 send_notification_email(subject, body)
+
+                # Customer-facing invoice email — sent regardless of whether
+                # Stripe's own dashboard "email finalized invoices" setting
+                # is on, so delivery doesn't depend on an account setting we
+                # can't verify from here.
+                invoice_link = "{}/vip-invoice/{}".format(SITE_URL, session_obj.get("id"))
+                customer_subject, customer_body = build_customer_invoice_email_html(record, invoice_link)
+                send_email(email, customer_subject, customer_body)
             elif status == "error":
                 app.logger.error("Failed to record VIP payment for %s: %s", email, detail)
         else:

@@ -553,6 +553,8 @@ a { color: inherit; }
 .vip-success-wrap { min-height: 70dvh; display: flex; align-items: center; justify-content: center; padding-block: 3rem; }
 .vip-success-card { max-width: 28rem; text-align: center; }
 .vip-success-card .wf-submit { display: inline-flex; margin-top: 1.5rem; }
+.vip-invoice-btn { width: 100%; justify-content: center; }
+.vip-back-link { display: inline-flex; margin-top: 1rem; }
 
 .wf-error {
     color: var(--red-600);
