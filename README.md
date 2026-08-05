@@ -35,11 +35,12 @@ sends a formatted HTML notification email to the site owner.
   below for why, and the trade-offs of the alternatives.
 - **Payment:** Stripe Checkout (hosted, redirect-based — card data never
   touches this server) for the VIP fee, confirmed via a Stripe webhook.
-- **Email:** SMTP (Gmail by default), for the owner-facing "you got a new
-  signup" notifications.
+- **Email:** Resend (HTTP API), for both the owner-facing "you got a new
+  signup" notifications and the customer-facing invoice/receipt email. Not
+  SMTP — see [Email notifications](#email-notifications--resend) for why.
 - **Deploy target:** Render (free web service).
 
-Every third-party integration (Supabase, Stripe, SMTP) follows the same
+Every third-party integration (Supabase, Stripe, Resend) follows the same
 pattern: fully wired and correct, but gracefully inactive — logging what it
 would have done instead of crashing — until you add its real credentials.
 That means the whole app runs and is testable end-to-end with zero external
@@ -48,7 +49,7 @@ accounts, and each integration goes live the moment you add its keys.
 ## Project structure
 
 ```
-app.py                       Flask app: routes, Stripe/Supabase/SMTP glue
+app.py                       Flask app: routes, Stripe/Supabase/Resend glue
 requirements.txt
 .env.example                 copy to .env for local dev
 templates/index.html         page shell, SEO/OG tags, static content
@@ -78,7 +79,7 @@ With everything in `.env` left blank, the whole app runs in dry-run mode:
 signups are appended to gitignored local `.jsonl` files instead of Supabase,
 the VIP form shows a clean "payment not available yet" message instead of
 calling Stripe, and notification emails are just logged to the console
-(tagged `[DEV MODE - ...]`) instead of sent via SMTP. Test the full flow
+(tagged `[DEV MODE - ...]`) instead of sent via Resend. Test the full flow
 end-to-end before creating any of the three accounts.
 
 ## Storage — Supabase
@@ -135,7 +136,7 @@ so a closed tab mid-redirect can't lose a paid signup.
 
 **Invoice delivery — two independent paths, so it doesn't depend on a Stripe
 Dashboard setting this app can't verify from here:**
-- `send_email()` in `app.py` emails the payer directly (via the same SMTP
+- `send_email()` in `app.py` emails the payer directly (via the same Resend
   setup as the owner notifications) with a "Descarcă factura" button.
 - `/vip-invoice/<session_id>` lets them download it straight from your site
   (also linked from `/vip-success`) — it redirects to Stripe's PDF, looked
@@ -158,29 +159,32 @@ Dashboard setting this app can't verify from here:**
 5. When ready to take real money: switch both keys to their `sk_live_...` /
    live-mode webhook equivalents. Nothing else in the code changes.
 
-## Email notifications — SMTP (Gmail)
+## Email notifications — Resend
 
-Each of the three forms sends you (not the visitor) a formatted HTML email
-via SMTP when someone signs up. Defaults to Gmail's SMTP server; any SMTP
-provider works by changing `SMTP_HOST`/`SMTP_PORT`.
+Every email this app sends — the "new signup" notifications (free/WhatsApp/
+VIP) and the customer-facing invoice/receipt email — goes through
+**Resend's HTTP API**, not SMTP.
 
-**Setup (Gmail):**
+**Why not SMTP** (this app briefly used Gmail SMTP): Render's free web
+services block outbound traffic to SMTP ports 25/465/587 entirely, as of
+[a September 2025 platform change](https://render.com/changelog/free-web-services-will-no-longer-allow-outbound-traffic-to-smtp-ports).
+Confirmed here the hard way — a real deployed webhook call silently failed
+to send (correct code, correct credentials, worked fine from a non-Render
+environment) purely because the connection itself was blocked at the
+network level. There's no code fix for that; only a paid Render instance or
+a transport that isn't SMTP. Resend sends over plain HTTPS, which isn't
+blocked on any tier.
 
-1. Enable 2-Step Verification on the Google account, if not already on:
-   [myaccount.google.com/security](https://myaccount.google.com/security).
-2. Create an App Password: [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)
-   → app "Mail" → generates a 16-character password. This is **not** the
-   normal account password — Gmail rejects that over SMTP.
-3. Set `SMTP_USER` to the Gmail address, `SMTP_PASSWORD` to the 16-character
-   App Password, and `SMTP_TO` to whichever inbox should receive signup
-   notifications (can be the same address).
-4. `SMTP_HOST`/`SMTP_PORT` already default to `smtp.gmail.com`/`465`; only
-   change them if using a different provider.
+**Setup:**
 
-Gmail's sending limits (~500/day on a free account) are far more than a
-pre-launch waitlist needs. If volume ever grows past that, swap in a
-transactional provider (Postmark, SES, Resend, ...) — `send_notification_email()`
-in `app.py` is the one place that would need to change.
+1. Free account at [resend.com](https://resend.com) → dashboard gives you a
+   working API key immediately, no domain verification needed to start
+   (uses their shared `onboarding@resend.dev` sender — fine for low volume).
+2. Set `RESEND_API_KEY` to that key, and `NOTIFY_EMAIL` to the inbox that
+   should receive signup notifications (yours).
+3. Once you're sending real volume, verify your own domain in Resend and
+   point `RESEND_FROM_EMAIL` at an address on it — the shared sender is
+   rate-limited and less deliverable long-term.
 
 ## Deploy to Render
 
@@ -196,7 +200,9 @@ in `app.py` is the one place that would need to change.
    - `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` — from the Stripe steps
      above (remember to point the webhook at your real Render URL, not
      localhost).
-   - `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_TO` — from the SMTP steps above.
+   - `RESEND_API_KEY`, `NOTIFY_EMAIL`, and optionally `RESEND_FROM_EMAIL` —
+     from the Resend steps above. Remove the old `SMTP_*` vars if you had
+     set them; they're no longer read.
 5. Health check path: `/health` (already set in `render.yaml` if you use the
    Blueprint route instead — **New +** → **Blueprint** → point at this repo).
 6. Deploy. First build takes a minute or two.

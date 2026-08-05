@@ -3,3 +3,4 @@ gunicorn==22.0.0
 python-dotenv==1.0.1
 supabase==2.31.0
 stripe==10.12.0
+resend==2.4.0

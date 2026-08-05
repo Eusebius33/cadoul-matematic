@@ -22,13 +22,9 @@ services:
         sync: false
       - key: STRIPE_WEBHOOK_SECRET
         sync: false
-      - key: SMTP_HOST
-        value: smtp.gmail.com
-      - key: SMTP_PORT
-        value: 465
-      - key: SMTP_USER
+      - key: RESEND_API_KEY
         sync: false
-      - key: SMTP_PASSWORD
-        sync: false
-      - key: SMTP_TO
+      - key: RESEND_FROM_EMAIL
+        value: onboarding@resend.dev
+      - key: NOTIFY_EMAIL
         sync: false

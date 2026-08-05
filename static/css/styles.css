@@ -554,6 +554,16 @@ a { color: inherit; }
 .vip-success-card { max-width: 28rem; text-align: center; }
 .vip-success-card .wf-submit { display: inline-flex; margin-top: 1.5rem; }
 .vip-invoice-btn { width: 100%; justify-content: center; }
+/* Secondary treatment: invoice is the primary action, the receipt sits
+   right under it with less visual weight (outline instead of solid). */
+.vip-receipt-btn {
+    background: var(--white);
+    color: var(--cyan-600);
+    border: 1.5px solid var(--slate-200);
+    box-shadow: none;
+}
+.vip-receipt-btn:hover:not(:disabled) { background: var(--slate-50); }
+.vip-invoice-btn + .vip-receipt-btn { margin-top: 0.75rem; }
 .vip-back-link { display: inline-flex; margin-top: 1rem; }
 
 .wf-error {

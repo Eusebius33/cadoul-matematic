@@ -2,10 +2,7 @@ import html
 import json
 import os
 import re
-import smtplib
 import time
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -27,12 +24,16 @@ STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET")
 STRIPE_CONFIGURED = bool(STRIPE_SECRET_KEY)
 VIP_PRICE_RON = 50
 
-SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com")
-SMTP_PORT = int(os.environ.get("SMTP_PORT", "465"))
-SMTP_USER = os.environ.get("SMTP_USER")
-SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD")
-SMTP_TO = os.environ.get("SMTP_TO")
-SMTP_CONFIGURED = bool(SMTP_USER and SMTP_PASSWORD and SMTP_TO)
+# Email via Resend's HTTP API, not SMTP: Render's free tier blocks outbound
+# SMTP ports (25/465/587) entirely as of Sept 2025 — confirmed via Render's
+# own changelog after a real deployed webhook silently failed to send while
+# the identical call worked fine from a non-Render environment. An HTTPS
+# API call isn't subject to that block. NOTIFY_EMAIL falls back to the old
+# SMTP_TO var name so an existing .env/Render env doesn't need renaming.
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY")
+RESEND_FROM_EMAIL = os.environ.get("RESEND_FROM_EMAIL", "onboarding@resend.dev")
+NOTIFY_EMAIL = os.environ.get("NOTIFY_EMAIL") or os.environ.get("SMTP_TO")
+RESEND_CONFIGURED = bool(RESEND_API_KEY and NOTIFY_EMAIL)
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 PHONE_RE = re.compile(r"^0\d{9}$")
@@ -195,35 +196,34 @@ def insert_whatsapp_signup(record):
 
 
 # ==========================================================================
-# Email — via SMTP (Gmail by default: smtp.gmail.com:465 with an App
-# Password). Dry-run (log only) when SMTP_USER/SMTP_PASSWORD/SMTP_TO aren't
+# Email — via Resend's HTTP API (see the RESEND_* comment above for why
+# not SMTP). Dry-run (log only) when RESEND_API_KEY/NOTIFY_EMAIL aren't
 # set, same defensive pattern as Supabase/Stripe. send_email() is the
 # general primitive (send to anyone — used for the customer-facing invoice
 # email); send_notification_email() is the thin "to the site owner" wrapper
 # used everywhere else.
 # ==========================================================================
 def send_email(to_addr, subject, html_body):
-    if not SMTP_CONFIGURED:
-        app.logger.info("[DEV MODE - no SMTP configured] would send email to %s: %s", to_addr, subject)
+    if not RESEND_CONFIGURED:
+        app.logger.info("[DEV MODE - no Resend configured] would send email to %s: %s", to_addr, subject)
         return
 
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = subject
-    msg["From"] = SMTP_USER
-    msg["To"] = to_addr
-    msg.attach(MIMEText("Deschide acest email într-un client care afișează HTML.", "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    import resend
 
+    resend.api_key = RESEND_API_KEY
     try:
-        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=10) as server:
-            server.login(SMTP_USER, SMTP_PASSWORD)
-            server.sendmail(SMTP_USER, [to_addr], msg.as_string())
+        resend.Emails.send({
+            "from": RESEND_FROM_EMAIL,
+            "to": [to_addr],
+            "subject": subject,
+            "html": html_body,
+        })
     except Exception as exc:
         app.logger.error("Failed to send email to %s (%s): %s", to_addr, subject, exc)
 
 
 def send_notification_email(subject, html_body):
-    send_email(SMTP_TO, subject, html_body)
+    send_email(NOTIFY_EMAIL, subject, html_body)
 
 
 def _email_shell(title, rows, header_bg="linear-gradient(90deg,#06b6d4,#3b82f6)", cta=None):
@@ -335,6 +335,29 @@ def get_stripe_invoice_pdf_url(session_id):
     return None
 
 
+def get_stripe_receipt_url(session_id):
+    """Looks up Stripe's hosted payment receipt (proof of charge: amount,
+    date, card last 4) for a completed Checkout Session. This is Stripe's
+    "receipt" object, not the Romanian legal "bon fiscal" cash-register
+    document — no online payment processor issues that; it's a different
+    regulatory system (in-person fiscal cash registers)."""
+    if not STRIPE_CONFIGURED:
+        return None
+    import stripe
+
+    stripe.api_key = STRIPE_SECRET_KEY
+    try:
+        session_obj = stripe.checkout.Session.retrieve(session_id, expand=["payment_intent.latest_charge"])
+        payment_intent = session_obj.get("payment_intent")
+        if isinstance(payment_intent, dict):
+            charge = payment_intent.get("latest_charge")
+            if isinstance(charge, dict):
+                return charge.get("receipt_url")
+    except Exception as exc:
+        app.logger.warning("Could not retrieve receipt for session %s: %s", session_id, exc)
+    return None
+
+
 @app.after_request
 def add_security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -374,6 +397,7 @@ def vip_success():
     session_id = request.args.get("session_id")
     verified = False
     invoice_url = None
+    receipt_url = None
     if STRIPE_CONFIGURED and session_id:
         import stripe
 
@@ -384,9 +408,14 @@ def vip_success():
             invoice = session_obj.get("invoice")
             if verified and isinstance(invoice, dict) and invoice.get("invoice_pdf"):
                 invoice_url = f"/vip-invoice/{session_id}"
+            if verified and get_stripe_receipt_url(session_id):
+                receipt_url = f"/vip-receipt/{session_id}"
         except Exception as exc:
             app.logger.warning("Could not verify VIP checkout session %s: %s", session_id, exc)
-    return render_template("vip_success.html", site_name=SITE_NAME, verified=verified, invoice_url=invoice_url)
+    return render_template(
+        "vip_success.html", site_name=SITE_NAME, verified=verified,
+        invoice_url=invoice_url, receipt_url=receipt_url,
+    )
 
 
 @app.route("/vip-invoice/<session_id>")
@@ -396,14 +425,25 @@ def vip_invoice(session_id):
     up live so there's nothing to keep in sync if Stripe ever rotates it."""
     pdf_url = get_stripe_invoice_pdf_url(session_id)
     if not pdf_url:
-        return apology_invoice_not_found()
+        return apology_document_not_found()
     return redirect(pdf_url)
 
 
-def apology_invoice_not_found():
+@app.route("/vip-receipt/<session_id>")
+def vip_receipt(session_id):
+    """Stripe's payment receipt (proof of charge) — a separate document
+    from the invoice above, and not the Romanian legal 'bon fiscal'
+    cash-register document (see get_stripe_receipt_url)."""
+    receipt_url = get_stripe_receipt_url(session_id)
+    if not receipt_url:
+        return apology_document_not_found()
+    return redirect(receipt_url)
+
+
+def apology_document_not_found():
     return (
         "<div style=\"font-family:sans-serif;max-width:32rem;margin:4rem auto;text-align:center;color:#334155;\">"
-        "<h1>Factura nu a fost găsită</h1>"
+        "<h1>Documentul nu a fost găsit</h1>"
         "<p>Fie plata nu s-a finalizat încă, fie linkul este greșit. "
         "Verifică emailul de confirmare sau scrie-ne la adresa din pagina de confidențialitate.</p>"
         "</div>",
@@ -437,7 +477,7 @@ def health():
         "status": "ok",
         "supabase": supabase_status,
         "stripe": "configured" if STRIPE_CONFIGURED else "not_configured",
-        "email": "configured" if SMTP_CONFIGURED else "not_configured",
+        "email": "configured" if RESEND_CONFIGURED else "not_configured",
     })
 
 

@@ -32,11 +32,14 @@
                 {% if invoice_url %}
                 <a href="{{ invoice_url }}" class="wf-submit vip-invoice-btn">Descarcă factura (PDF)</a>
                 {% endif %}
+                {% if receipt_url %}
+                <a href="{{ receipt_url }}" class="wf-submit vip-invoice-btn vip-receipt-btn">Descarcă chitanța</a>
+                {% endif %}
             {% else %}
                 <h1 class="card-title" style="font-size:1.75rem;">Îți verificăm plata</h1>
                 <p class="card-desc">Dacă tocmai ai plătit, totul e în regulă — confirmarea poate dura câteva momente și primești un email de îndată ce e gata. Dacă întâmpini probleme, scrie-ne la adresa <a href="mailto:profuleficient@gmail.com">profuleficient@gmail.com</a>.</p>
             {% endif %}
-            <a href="{{ url_for('index') }}" class="{{ 'legal-back vip-back-link' if invoice_url else 'wf-submit' }}">Înapoi la pagina principală</a>
+            <a href="{{ url_for('index') }}" class="{{ 'legal-back vip-back-link' if (invoice_url or receipt_url) else 'wf-submit' }}">Înapoi la pagina principală</a>
         </div>
     </main>
 </div>
