@@ -62,7 +62,7 @@ content/legal.json           Terms/Privacy copy — edit this, not the HTML
 supabase/schema.sql          run once in the Supabase SQL editor
 scripts/generate_og_image.py regenerates static/images/og-image.png
 render.yaml                  optional Render Blueprint
-.github/workflows/keepalive.yml   cron ping to avoid cold starts
+.github/workflows/keepalive.yml   backup cron ping (see UptimeRobot note below)
 ```
 
 ## Run locally
@@ -194,21 +194,32 @@ in `app.py` is the one place that would need to change.
 ### Stopping cold starts
 
 Render's free plan sleeps a web service after 15 minutes of no traffic; the
-next visitor pays a ~30-50s wake-up cost. `.github/workflows/keepalive.yml`
-pings `/health` every 10 minutes to prevent that (and, per above, also keeps
-Supabase from pausing).
+next visitor pays a ~30-50s wake-up cost.
 
-To enable it: repo **Settings → Secrets and variables → Actions → New
-repository secret**, name `RENDER_URL`, value your deployed URL with no
-trailing slash. That's it — the workflow is already in the repo and starts
-running on the next push.
+**Primary fix — UptimeRobot** (or cron-job.org), not GitHub Actions: a
+dedicated external pinger hitting `/health` every 5 minutes. This is
+deliberately *not* the GitHub Actions workflow — real run history on this
+project showed GitHub's scheduled-workflow cron landing 1-3 **hours** apart
+instead of every 10 minutes, a documented GitHub limitation on low-activity
+repos, not something fixable by editing the cron expression. A dedicated
+uptime service doesn't have that problem.
 
-Two honest limitations, not bugs: GitHub disables scheduled workflows after
-60 days of zero repository activity (any commit resets the clock — this only
-matters if the repo goes fully untouched for two months), and a cron every 10
-minutes is a best-effort mitigation, not a guarantee — an unlucky request
-timed right after a GitHub Actions delay can still hit a cold instance
-occasionally.
+Setup (~2 minutes, no repo secrets or code):
+1. Free account at [uptimerobot.com](https://uptimerobot.com).
+2. Add New Monitor → Type: HTTP(s) → URL: `{your Render URL}/health` →
+   Interval: 5 minutes → Save.
+
+That's it. Bonus: its dashboard shows uptime % and response time, and can
+email/SMS you if the service ever actually goes down (not just sleeping).
+
+**Backup — `.github/workflows/keepalive.yml`**, left in the repo as
+redundancy in case the external pinger is ever paused, not as the primary
+mechanism. To enable it: repo **Settings → Secrets and variables → Actions →
+New repository secret**, name `RENDER_URL`, value your deployed URL (with or
+without a trailing slash, both work). Given the timing unreliability above,
+treat any pings it does land as a bonus, not a guarantee — Supabase pausing
+protection (`/health` also touches Supabase) still benefits from whatever
+runs do land, even on an inconsistent schedule.
 
 ## Editing content
 

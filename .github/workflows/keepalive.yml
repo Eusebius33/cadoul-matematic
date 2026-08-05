@@ -1,21 +1,21 @@
-name: Keep Render service awake
+name: Keep Render service awake (backup)
 
-# Render's free plan spins a web service down after 15 minutes of no
-# incoming requests, and the next visitor eats a ~30-50s cold start. Pinging
-# /health every 10 minutes keeps it warm.
+# Primary keepalive is UptimeRobot (or cron-job.org) hitting /health every
+# 5 minutes — see README.md. This workflow is a secondary/backup ping only.
+#
+# Why not rely on this alone: GitHub's own run history for this repo showed
+# scheduled runs landing 1-3 HOURS apart instead of every ~10 minutes, even
+# after offsetting the cron away from the hour/10-minute marks. That's a
+# documented GitHub Actions limitation — low-activity repos get scheduled
+# runs deprioritized/delayed, arbitrarily and independent of anything in
+# this file. A dedicated external uptime pinger doesn't have that problem,
+# so that's the one actually keeping the service warm; this is just extra
+# redundancy in case that external pinger is ever paused.
 #
 # Setup: repo Settings -> Secrets and variables -> Actions -> New repository
-# secret -> name it RENDER_URL, value your deployed URL with no trailing
-# slash (e.g. https://profa-eficienta-waitlist.onrender.com).
-#
-# Known limitation: GitHub disables scheduled workflows automatically after
-# 60 days with no repository activity (any commit/push resets the clock).
-# If pings stop arriving, re-push anything or click "Run workflow" below.
+# secret -> name it RENDER_URL, value your deployed URL (with or without a
+# trailing slash, both work).
 
-# Deliberately offset from the hour/10-minute marks (not */10, which fires
-# exactly on :00/:10/:20...): GitHub's own docs say scheduled runs are most
-# likely to be delayed right at those common trigger times under load. A
-# few minutes off reduces how long the first-of-the-hour ping gets queued.
 on:
   schedule:
     - cron: "4,14,24,34,44,54 * * * *"
@@ -31,8 +31,9 @@ jobs:
             echo "RENDER_URL secret is not set — see the comment at the top of this file." >&2
             exit 1
           fi
-          # Strip any trailing slash(es) from the secret so this is correct
-          # whether RENDER_URL was saved with or without one.
           url="${{ secrets.RENDER_URL }}"
           url="${url%/}"
-          curl -fsS --max-time 20 "$url/health" && echo "OK"
+          # 60s, not 20s: a cold Render container can take 30-50s to respond,
+          # so the one ping that actually needs to wake it up was also the
+          # one most likely to time out before it got the chance to.
+          curl -fsS --max-time 60 --retry 1 --retry-delay 3 "$url/health" && echo "OK"

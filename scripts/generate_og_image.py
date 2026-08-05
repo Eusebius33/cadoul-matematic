@@ -75,19 +75,26 @@ def main():
     img = build_background().convert("RGBA")
     draw = ImageDraw.Draw(img)
 
-    draw_badge(draw, 90, 95, "SE PREGĂTEȘTE CEVA")
+    # Copy mirrors the actual landing page hero (badge-pill text, H1 hook,
+    # and the sub-copy's "work smarter / more time with family" promise) —
+    # keep this in sync if the hero copy changes again.
+    draw_badge(draw, 90, 70, "AVEM UN CADOU PENTRU TINE")
 
-    title_font = ImageFont.truetype(FONT_BOLD, 84)
-    draw.text((88, 190), "Profa", font=title_font, fill=WHITE)
-    profa_w = draw.textbbox((0, 0), "Profa ", font=title_font)[2]
-    draw.text((88 + profa_w, 190), "Eficientă", font=title_font, fill=CYAN_400)
+    kicker_font = ImageFont.truetype(FONT_BOLD, 28)
+    draw.text((90, 148), "Profa", font=kicker_font, fill=WHITE)
+    profa_w = draw.textbbox((0, 0), "Profa ", font=kicker_font)[2]
+    draw.text((90 + profa_w, 148), "Eficientă", font=kicker_font, fill=CYAN_400)
 
-    tagline_font = ImageFont.truetype(FONT_REG, 32)
-    draw.text((90, 320), "Ceva nou se pregătește pentru profesorii", font=tagline_font, fill=SLATE_300)
-    draw.text((90, 368), "de matematică din România.", font=tagline_font, fill=SLATE_300)
+    title_font = ImageFont.truetype(FONT_BOLD, 76)
+    draw.text((88, 195), "Ești obosit", font=title_font, fill=WHITE)
+    draw.text((88, 278), "de sistem?", font=title_font, fill=CYAN_400)
+
+    tagline_font = ImageFont.truetype(FONT_REG, 30)
+    draw.text((90, 400), "Lucrează eficient. Mai mult timp cu familia", font=tagline_font, fill=SLATE_300)
+    draw.text((90, 440), "și elevi pregatiti pentru examene int-un timp scurt.", font=tagline_font, fill=SLATE_300)
 
     cta_font = ImageFont.truetype(FONT_BOLD, 26)
-    draw.text((90, 470), "Fii primul care află  →", font=cta_font, fill=CYAN_400)
+    draw.text((90, 510), "Fii printre primii care află  →", font=cta_font, fill=CYAN_400)
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     img.convert("RGB").save(OUT, "PNG", optimize=True)
