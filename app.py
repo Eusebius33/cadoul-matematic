@@ -217,6 +217,10 @@ def send_email(to_addr, subject, html_body):
             "to": [to_addr],
             "subject": subject,
             "html": html_body,
+            # If RESEND_FROM_EMAIL is a from-address nobody reads (e.g. a
+            # "facturi@" alias with no real mailbox), a customer hitting
+            # Reply would otherwise bounce silently and we'd never see it.
+            "reply_to": NOTIFY_EMAIL,
         })
     except Exception as exc:
         app.logger.error("Failed to send email to %s (%s): %s", to_addr, subject, exc)

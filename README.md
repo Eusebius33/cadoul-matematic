@@ -184,7 +184,31 @@ blocked on any tier.
    should receive signup notifications (yours).
 3. Once you're sending real volume, verify your own domain in Resend and
    point `RESEND_FROM_EMAIL` at an address on it — the shared sender is
-   rate-limited and less deliverable long-term.
+   rate-limited and less deliverable long-term. (This project uses a
+   verified domain already: `RESEND_FROM_EMAIL=Cadoul Matematic
+   <facturi@webcrew.tech>` — the "Display Name <email>" format is valid.)
+4. `reply_to` is set to `NOTIFY_EMAIL` on every email `send_email()` sends
+   (`app.py`), regardless of the `from` address — so if `facturi@webcrew.tech`
+   isn't a real inbox anyone reads, a customer hitting Reply still lands
+   somewhere you'll see it instead of bouncing silently.
+
+**Free plan limits, worth knowing before they surprise you:** 3,000
+emails/month, capped at **100/day**, one verified domain, 30-day log
+retention. The daily cap is the one that bites first — a burst of VIP
+signups past 100 in a day means later ones fail, not queue. That failure is
+safe (see below), but silent: nothing shows it to you except Resend's own
+dashboard logs, so if a day's numbers look off, check there before assuming
+the code is wrong. Consider paid Resend tiers once volume is real.
+
+**Failure handling:** `send_email()` wraps the actual Resend API call in its
+own try/except and only logs on failure — verified against the installed
+SDK's source (`resend/request.py`): it raises on any non-200 response
+(auth errors, validation errors, the 100/day cap, all of it), and that
+raise is caught right there and never propagates. Concretely: a failed
+send can't turn into a non-2xx response from `/api/stripe-webhook`, so it
+can't trigger a Stripe retry or put a paid signup's DB record at risk —
+the payment and the notification email are already decoupled failure
+domains by construction.
 
 ## Deploy to Render
 
